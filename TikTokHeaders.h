@@ -27,6 +27,7 @@
 - (void)handleLongPress:(UILongPressGestureRecognizer *)sender;
 - (void)bht_updateFollowStatusBadge;
 - (void)bht_removeFollowStatusBadge;
+- (void)bht_scheduleFollowStatusBadgeRetry;
 - (UIView *)bht_findUsernameLabelWithHandle:(NSString *)handle;
 @end
 
@@ -235,6 +236,7 @@
 
 @interface TTKProfileOtherViewController :UIViewController
 @property (nonatomic, strong, readwrite) AWEUserModel *user;
+- (void)bht_scheduleFollowStatusBadgeUpdateAfterDelay:(NSTimeInterval)delay;
 - (UIView *)bht_findProfileRootView;
 @end
 

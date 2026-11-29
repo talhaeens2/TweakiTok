@@ -547,19 +547,29 @@ static BOOL isAuthenticationShowed = FALSE;
 %hook TTKProfileRootView
 - (void)layoutSubviews { // Video count & follow status badge
     %orig;
-    if ([BHIManager profileVideoCount]){
-        TTKProfileOtherViewController *rootVC = [self yy_viewController];
-        AWEUserModel *user = [rootVC user];
-        NSNumber *userVideoCount = [user visibleVideosCount];
-        if (userVideoCount){
-            UILabel *userVideoCountLabel = [[UILabel alloc] initWithFrame:CGRectMake(0,2,100,20.5)];
-            userVideoCountLabel.text = [NSString stringWithFormat:@"Video Count: %@", userVideoCount];
-            userVideoCountLabel.font = [UIFont systemFontOfSize:9.0];
-            [self addSubview:userVideoCountLabel];
+    if ([BHIManager profileVideoCount]) {
+        id rootVC = [self yy_viewController];
+        if (rootVC && [rootVC respondsToSelector:@selector(user)]) {
+            AWEUserModel *user = [rootVC user];
+            if (user && [user respondsToSelector:@selector(visibleVideosCount)]) {
+                NSNumber *userVideoCount = [user visibleVideosCount];
+                if (userVideoCount) {
+                    UILabel *userVideoCountLabel = (UILabel *)[self viewWithTag:99824];
+                    if (!userVideoCountLabel) {
+                        userVideoCountLabel = [[UILabel alloc] initWithFrame:CGRectMake(0, 2, 100, 20.5)];
+                        userVideoCountLabel.tag = 99824;
+                        userVideoCountLabel.font = [UIFont systemFontOfSize:9.0];
+                        [self addSubview:userVideoCountLabel];
+                    }
+                    userVideoCountLabel.text = [NSString stringWithFormat:@"Video Count: %@", userVideoCount];
+                }
+            }
         }
     }
     if ([BHIManager followStatusBadge]) {
-        [self bht_updateFollowStatusBadge];
+        if (self.window) {
+            [self bht_updateFollowStatusBadge];
+        }
     } else {
         [self bht_removeFollowStatusBadge];
     }
@@ -570,7 +580,22 @@ static BOOL isAuthenticationShowed = FALSE;
     if (badge) [badge removeFromSuperview];
 }
 
+%new - (void)bht_scheduleFollowStatusBadgeRetry {
+    NSNumber *retries = objc_getAssociatedObject(self, @selector(bht_updateFollowStatusBadge));
+    NSInteger count = retries ? [retries integerValue] : 0;
+    if (count >= 12) return;
+    objc_setAssociatedObject(self, @selector(bht_updateFollowStatusBadge), @(count + 1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf || !strongSelf.window) return;
+        [strongSelf bht_updateFollowStatusBadge];
+    });
+}
+
 %new - (void)bht_updateFollowStatusBadge {
+    if (!self.window) return;
     id rootVC = [self yy_viewController];
     if (!rootVC) return;
 
@@ -590,29 +615,31 @@ static BOOL isAuthenticationShowed = FALSE;
     }
 
     AWEUserModel *user = nil;
-    if ([rootVC respondsToSelector:@selector(user)]) {
-        user = [rootVC user];
-    }
-    if (!user && [rootVC respondsToSelector:@selector(childViewControllers)]) {
-        for (UIViewController *child in [rootVC childViewControllers]) {
-            if ([child respondsToSelector:@selector(user)]) {
-                user = [child performSelector:@selector(user)];
-                if (user) break;
+    @try {
+        if ([rootVC respondsToSelector:@selector(user)]) {
+            user = [rootVC user];
+        }
+        if (!user && [rootVC respondsToSelector:@selector(childViewControllers)]) {
+            for (UIViewController *child in [rootVC childViewControllers]) {
+                if ([child respondsToSelector:@selector(user)]) {
+                    user = ((id (*)(id, SEL))objc_msgSend)(child, @selector(user));
+                    if (user) break;
+                }
             }
         }
-    }
-    if (!user && [rootVC respondsToSelector:@selector(parentViewController)]) {
-        UIViewController *parent = [rootVC parentViewController];
-        if (parent && [parent respondsToSelector:@selector(user)]) {
-            user = [parent performSelector:@selector(user)];
+        if (!user && [rootVC respondsToSelector:@selector(parentViewController)]) {
+            UIViewController *parent = [rootVC parentViewController];
+            if (parent && [parent respondsToSelector:@selector(user)]) {
+                user = ((id (*)(id, SEL))objc_msgSend)(parent, @selector(user));
+            }
         }
+    } @catch (__unused NSException *e) {
+        return;
     }
 
     if (!user) {
         // Data might still be loading from network; retry after a short delay
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [self bht_updateFollowStatusBadge];
-        });
+        [self bht_scheduleFollowStatusBadgeRetry];
         return;
     }
 
@@ -651,11 +678,10 @@ static BOOL isAuthenticationShowed = FALSE;
 
     UIView *usernameView = [self bht_findUsernameLabelWithHandle:handle];
     if (!usernameView) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [self bht_updateFollowStatusBadge];
-        });
+        [self bht_scheduleFollowStatusBadgeRetry];
         return;
     }
+    objc_setAssociatedObject(self, @selector(bht_updateFollowStatusBadge), nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
     UILabel *badge = (UILabel *)[self viewWithTag:99823];
     if (!badge) {
@@ -750,14 +776,18 @@ static BOOL isAuthenticationShowed = FALSE;
                 txt = ul.attributedText.string;
             }
         } else if ([v respondsToSelector:@selector(attributedText)]) {
-            id att = [v valueForKey:@"attributedText"];
-            if ([att isKindOfClass:[NSAttributedString class]]) {
-                txt = [(NSAttributedString *)att string];
-            }
+            @try {
+                id att = [v valueForKey:@"attributedText"];
+                if ([att isKindOfClass:[NSAttributedString class]]) {
+                    txt = [(NSAttributedString *)att string];
+                }
+            } @catch (__unused NSException *e) {}
         }
         if (!txt && [v respondsToSelector:@selector(text)]) {
-            id t = [v valueForKey:@"text"];
-            if ([t isKindOfClass:[NSString class]]) txt = t;
+            @try {
+                id t = [v valueForKey:@"text"];
+                if ([t isKindOfClass:[NSString class]]) txt = t;
+            } @catch (__unused NSException *e) {}
         }
 
         if (txt.length > 0) {
@@ -835,37 +865,34 @@ static BOOL isAuthenticationShowed = FALSE;
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
     if ([BHIManager followStatusBadge]) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            TTKProfileRootView *rootView = (TTKProfileRootView *)[self bht_findProfileRootView];
-            if (rootView && [rootView respondsToSelector:@selector(bht_updateFollowStatusBadge)]) {
-                [rootView bht_updateFollowStatusBadge];
-            }
-        });
+        [self bht_scheduleFollowStatusBadgeUpdateAfterDelay:0.2];
     }
 }
 - (void)p_refreshHeaderViewAfterFetchUser:(id)arg1 shouldRefreshTabView:(BOOL)arg2 {
     %orig;
     if ([BHIManager followStatusBadge]) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            TTKProfileRootView *rootView = (TTKProfileRootView *)[self bht_findProfileRootView];
-            if (rootView && [rootView respondsToSelector:@selector(bht_updateFollowStatusBadge)]) {
-                [rootView bht_updateFollowStatusBadge];
-            }
-        });
+        [self bht_scheduleFollowStatusBadgeUpdateAfterDelay:0.15];
     }
 }
 - (void)p_refreshUserData:(id)arg1 {
     %orig;
     if ([BHIManager followStatusBadge]) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            TTKProfileRootView *rootView = (TTKProfileRootView *)[self bht_findProfileRootView];
-            if (rootView && [rootView respondsToSelector:@selector(bht_updateFollowStatusBadge)]) {
-                [rootView bht_updateFollowStatusBadge];
-            }
-        });
+        [self bht_scheduleFollowStatusBadgeUpdateAfterDelay:0.15];
     }
 }
+%new - (void)bht_scheduleFollowStatusBadgeUpdateAfterDelay:(NSTimeInterval)delay {
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf || !strongSelf.isViewLoaded || !strongSelf.view.window) return;
+        TTKProfileRootView *rootView = (TTKProfileRootView *)[strongSelf bht_findProfileRootView];
+        if (rootView && rootView.window && [rootView respondsToSelector:@selector(bht_updateFollowStatusBadge)]) {
+            [rootView bht_updateFollowStatusBadge];
+        }
+    });
+}
 %new - (UIView *)bht_findProfileRootView {
+    if (!self.isViewLoaded || !self.view) return nil;
     NSMutableArray *q = [NSMutableArray arrayWithObject:self.view];
     while (q.count > 0) {
         UIView *v = q.firstObject;
