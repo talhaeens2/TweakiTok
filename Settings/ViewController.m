@@ -16,13 +16,13 @@
 #import "OfflineVideosLimit.h"
 #import "LabsViewController.h"
 #import "../BHIManager.h"
-#import "../CrashLogger.h"
 
 @interface ViewController ()
 @property (nonatomic, strong) UITableView *staticTable;
 @property (nonatomic, assign) BOOL isAdditionalCellVisible;
 @property (nonatomic, assign) UIImage *devImage;
 @property (nonatomic, assign) BOOL isExportingSettings;
+@property (nonatomic, copy) NSString *cacheSizeText;
 @end
 
 @implementation ViewController
@@ -96,6 +96,7 @@
     self.title = tr ? @"TweakiTok Ayarları" : @"TweakiTok Settings";
     self.navigationItem.rightBarButtonItem.title = tr ? @"Kapat" : @"Close";
     [self.staticTable reloadData];
+    [self refreshCacheSize];
     if (@available(iOS 13.0, *)) {
         UINavigationBarAppearance *appearance = [[UINavigationBarAppearance alloc] init];
         [appearance configureWithDefaultBackground];
@@ -666,28 +667,18 @@
                 UITableViewCell *cell = [self createSwitchCellWithTitle:tr ? @"Geliştirici Modu" : @"Developer Mode"
                                                                 Detail:tr ? @"Ayrıntılı sistem ve hata ayıklama bildirimlerini aktifleştirir" : @"Enables verbose diagnostics and debug logging"
                                                                    Key:@"developer_mode"];
-                cell.separatorInset = UIEdgeInsetsMake(0, 10000, 0, 0);
                 return cell;
             }
             case 1: {
-                UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
-                cell.textLabel.text = tr ? @"Çökme Günlüklerini Paylaş" : @"Share Crash Logs";
-                cell.detailTextLabel.text = tr ? @"Son çökme veya Watchdog raporunu görüntüler ve paylaşır" : @"View and share the latest crash or watchdog report";
+                UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
+                cell.imageView.image = [UIImage systemImageNamed:@"trash"];
+                cell.imageView.tintColor = [UIColor systemRedColor];
+                cell.textLabel.text = tr ? @"Önbelleği Temizle" : @"Clear Cache";
+                cell.textLabel.textColor = [UIColor systemRedColor];
+                cell.detailTextLabel.text = self.cacheSizeText ?: (tr ? @"Hesaplanıyor..." : @"Calculating...");
                 cell.detailTextLabel.textColor = [UIColor systemGrayColor];
-                cell.detailTextLabel.numberOfLines = 0;
-                
-                UIButton *shareBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-                [shareBtn setTitle:tr ? @"Paylaş" : @"Share" forState:UIControlStateNormal];
-                [shareBtn setTitleColor:[UIColor systemBlueColor] forState:UIControlStateNormal];
-                shareBtn.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
-                shareBtn.backgroundColor = [[UIColor systemBlueColor] colorWithAlphaComponent:0.12];
-                shareBtn.layer.cornerRadius = 14;
-                shareBtn.layer.masksToBounds = YES;
-                shareBtn.contentEdgeInsets = UIEdgeInsetsMake(6, 14, 6, 14);
-                [shareBtn sizeToFit];
-                [shareBtn addTarget:self action:@selector(shareCrashLogButtonTapped:) forControlEvents:UIControlEventTouchUpInside];
-                cell.accessoryView = shareBtn;
-                cell.selectionStyle = UITableViewCellSelectionStyleNone;
+                cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+                cell.selectionStyle = UITableViewCellSelectionStyleDefault;
                 return cell;
             }
             case 2: {
@@ -731,7 +722,7 @@
 }
 
 - (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {
-    if ((indexPath.section == 12 && indexPath.row == 0) || (indexPath.section == 13 && indexPath.row == 0)) {
+    if (indexPath.section == 12 && indexPath.row == 0) {
         cell.separatorInset = UIEdgeInsetsMake(0, tableView.bounds.size.width + 1000, 0, 0);
     }
 }
@@ -808,32 +799,58 @@
     else if (indexPath.section == 13) {
         [tableView deselectRowAtIndexPath:indexPath animated:YES];
         if (indexPath.row == 1) {
-            [self shareCrashLogButtonTapped:nil];
+            [self clearCacheButtonTapped:nil];
         } else if (indexPath.row == 2) {
             [self resetSettingsButtonTapped:nil];
         }
     }
 }
 
-- (void)shareCrashLogButtonTapped:(id)sender {
+- (void)refreshCacheSize {
+    __weak typeof(self) weakSelf = self;
+    [BHIManager calculateAppCacheSizeWithCompletion:^(unsigned long long totalBytes, NSString *formattedSize) {
+        weakSelf.cacheSizeText = formattedSize;
+        NSIndexPath *cacheIndexPath = [NSIndexPath indexPathForRow:1 inSection:13];
+        if ([weakSelf.staticTable numberOfSections] > 13 && [weakSelf.staticTable numberOfRowsInSection:13] > 1) {
+            [weakSelf.staticTable reloadRowsAtIndexPaths:@[cacheIndexPath] withRowAnimation:UITableViewRowAnimationNone];
+        }
+    }];
+}
+
+- (void)clearCacheButtonTapped:(id)sender {
     BOOL tr = [BHIManager isTurkish];
-    NSString *crashPath = TTK_GetCrashLogFilePath();
-    if (!crashPath || ![[NSFileManager defaultManager] fileExistsAtPath:crashPath]) {
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:tr ? @"Çökme Raporu Bulunamadı" : @"No Crash Log Found"
-                                                                       message:tr ? @"Henüz bir çökme raporu oluşmamış. Uygulama stabil çalışıyor." : @"No crash reports found on disk yet. App is running stably."
-                                                                preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:tr ? @"Tamam" : @"OK" style:UIAlertActionStyleCancel handler:nil]];
-        [self presentViewController:alert animated:YES completion:nil];
-        return;
-    }
+    NSString *sizeDisplay = self.cacheSizeText ?: @"0 KB";
+    NSString *message = tr
+        ? [NSString stringWithFormat:@"%@ boyutundaki önbellek temizlenecek. Hesabınız ve ayarlarınız korunur.", sizeDisplay]
+        : [NSString stringWithFormat:@"This will clear %@ of cached data. Your account and settings will be preserved.", sizeDisplay];
     
-    NSURL *fileURL = [NSURL fileURLWithPath:crashPath];
-    UIActivityViewController *activityVC = [[UIActivityViewController alloc] initWithActivityItems:@[fileURL] applicationActivities:nil];
-    if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad) {
-        activityVC.popoverPresentationController.sourceView = self.view;
-        activityVC.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2, self.view.bounds.size.height / 2, 0, 0);
-    }
-    [self presentViewController:activityVC animated:YES completion:nil];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:tr ? @"Önbelleği Temizle" : @"Clear Cache"
+                                                                   message:message
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:tr ? @"İptal" : @"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    __weak typeof(self) weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:tr ? @"Temizle" : @"Clear" style:UIAlertActionStyleDestructive handler:^(UIAlertAction * _Nonnull action) {
+        [BHIManager clearAppCacheWithCompletion:^(unsigned long long freedBytes, NSString *formattedRemainingSize) {
+            weakSelf.cacheSizeText = formattedRemainingSize;
+            NSIndexPath *cacheIndexPath = [NSIndexPath indexPathForRow:1 inSection:13];
+            if ([weakSelf.staticTable numberOfSections] > 13 && [weakSelf.staticTable numberOfRowsInSection:13] > 1) {
+                [weakSelf.staticTable reloadRowsAtIndexPaths:@[cacheIndexPath] withRowAnimation:UITableViewRowAnimationAutomatic];
+            }
+            
+            NSByteCountFormatter *formatter = [[NSByteCountFormatter alloc] init];
+            formatter.countStyle = NSByteCountFormatterCountStyleFile;
+            NSString *freedStr = [formatter stringFromByteCount:(long long)freedBytes];
+            NSString *doneMsg = tr
+                ? [NSString stringWithFormat:@"Önbellek temizlendi (%@ alan açıldı).", freedStr]
+                : [NSString stringWithFormat:@"Cache cleared (%@ freed).", freedStr];
+            UIAlertController *doneAlert = [UIAlertController alertControllerWithTitle:tr ? @"Tamamlandı" : @"Done"
+                                                                               message:doneMsg
+                                                                        preferredStyle:UIAlertControllerStyleAlert];
+            [doneAlert addAction:[UIAlertAction actionWithTitle:tr ? @"Tamam" : @"OK" style:UIAlertActionStyleDefault handler:nil]];
+            [weakSelf presentViewController:doneAlert animated:YES completion:nil];
+        }];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)exportSettingsButtonTapped:(id)sender {

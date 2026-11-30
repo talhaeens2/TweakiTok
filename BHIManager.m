@@ -307,6 +307,97 @@
         return false;
     }
 }
+
++ (unsigned long long)directorySizeAtURL:(NSURL *)directoryURL {
+    if (!directoryURL) return 0;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSDirectoryEnumerator *enumerator = [fm enumeratorAtURL:directoryURL
+                               includingPropertiesForKeys:@[NSURLIsRegularFileKey, NSURLTotalFileAllocatedSizeKey, NSURLFileSizeKey]
+                                                  options:0
+                                             errorHandler:^BOOL(NSURL *url, NSError *error) {
+        return YES;
+    }];
+    unsigned long long totalSize = 0;
+    for (NSURL *fileURL in enumerator) {
+        NSNumber *isRegularFile = nil;
+        if (![fileURL getResourceValue:&isRegularFile forKey:NSURLIsRegularFileKey error:nil] || !isRegularFile.boolValue) {
+            continue;
+        }
+        NSNumber *fileSize = nil;
+        if (![fileURL getResourceValue:&fileSize forKey:NSURLTotalFileAllocatedSizeKey error:nil] || !fileSize) {
+            [fileURL getResourceValue:&fileSize forKey:NSURLFileSizeKey error:nil];
+        }
+        totalSize += fileSize.unsignedLongLongValue;
+    }
+    return totalSize;
+}
+
++ (NSArray<NSURL *> *)appCacheDirectories {
+    NSMutableArray<NSURL *> *dirs = [NSMutableArray array];
+    NSString *cachesPath = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
+    if (cachesPath.length > 0) {
+        [dirs addObject:[NSURL fileURLWithPath:cachesPath]];
+    }
+    NSString *tmpPath = NSTemporaryDirectory();
+    if (tmpPath.length > 0) {
+        [dirs addObject:[NSURL fileURLWithPath:tmpPath]];
+    }
+    return dirs;
+}
+
++ (unsigned long long)totalAppCacheBytes {
+    unsigned long long total = 0;
+    for (NSURL *dirURL in [self appCacheDirectories]) {
+        total += [self directorySizeAtURL:dirURL];
+    }
+    return total;
+}
+
++ (NSString *)formatByteCount:(unsigned long long)bytes {
+    NSByteCountFormatter *formatter = [[NSByteCountFormatter alloc] init];
+    formatter.countStyle = NSByteCountFormatterCountStyleFile;
+    formatter.allowedUnits = NSByteCountFormatterUseBytes | NSByteCountFormatterUseKB | NSByteCountFormatterUseMB | NSByteCountFormatterUseGB;
+    return [formatter stringFromByteCount:(long long)bytes];
+}
+
++ (void)calculateAppCacheSizeWithCompletion:(void (^)(unsigned long long totalBytes, NSString *formattedSize))completion {
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        unsigned long long total = [self totalAppCacheBytes];
+        NSString *formatted = [self formatByteCount:total];
+        if (completion) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                completion(total, formatted);
+            });
+        }
+    });
+}
+
++ (void)clearAppCacheWithCompletion:(void (^)(unsigned long long freedBytes, NSString *formattedRemainingSize))completion {
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        unsigned long long beforeBytes = [self totalAppCacheBytes];
+        NSFileManager *fm = [NSFileManager defaultManager];
+        for (NSURL *dirURL in [self appCacheDirectories]) {
+            NSArray<NSURL *> *contents = [fm contentsOfDirectoryAtURL:dirURL
+                                          includingPropertiesForKeys:nil
+                                                             options:0
+                                                               error:nil];
+            for (NSURL *itemURL in contents) {
+                [fm removeItemAtURL:itemURL error:nil];
+            }
+        }
+        [self cleanCache];
+        [[NSURLCache sharedURLCache] removeAllCachedResponses];
+        
+        unsigned long long afterBytes = [self totalAppCacheBytes];
+        unsigned long long freed = (beforeBytes > afterBytes) ? (beforeBytes - afterBytes) : 0;
+        NSString *formattedRemaining = [self formatByteCount:afterBytes];
+        if (completion) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                completion(freed, formattedRemaining);
+            });
+        }
+    });
+}
 + (void)showSaveVC:(id)item {
     UIActivityViewController *acVC = [[UIActivityViewController alloc] initWithActivityItems:item applicationActivities:nil];
     if (is_iPad()) {

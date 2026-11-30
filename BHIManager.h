@@ -65,6 +65,8 @@
 + (NSDictionary *)abOverrides;
 + (void)showSaveVC:(id)item;
 + (void)cleanCache;
++ (void)calculateAppCacheSizeWithCompletion:(void (^)(unsigned long long totalBytes, NSString *formattedSize))completion;
++ (void)clearAppCacheWithCompletion:(void (^)(unsigned long long freedBytes, NSString *formattedRemainingSize))completion;
 + (BOOL)isEmpty:(NSURL *)url;
 + (NSString *)getDownloadingPersent:(float)per;
 + (void)saveMedia:(id)item fileExtension:(id)fileExtension;
